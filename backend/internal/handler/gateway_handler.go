@@ -1456,7 +1456,7 @@ func (h *GatewayHandler) Models(c *gin.Context) {
 	// ollama_cloud 账号侧清单缺失时回落实测默认目录（DefaultOllamaCloudModelIDs），
 	// 不得回落 Claude 默认模型。
 	if platform == service.PlatformOllamaCloud {
-		writeModelsList(c, platform, service.DefaultOllamaCloudModelIDs())
+		writeModelsList(c, platform, service.DefaultOllamaCloudModelIDs(), capabilities)
 		return
 	}
 
