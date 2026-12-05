@@ -1175,6 +1175,15 @@ func (h *GatewayHandler) Models(c *gin.Context) {
 		return
 	}
 
+	// Capability metadata (input modalities / context / reasoning) comes from the
+	// per-account upstream model snapshot. Composite groups span platforms, so ask
+	// for the unfiltered (all-platform) map there.
+	capabilityPlatform := platform
+	if platform == service.PlatformComposite {
+		capabilityPlatform = ""
+	}
+	capabilities := h.gatewayService.GetModelCapabilities(c.Request.Context(), groupID, capabilityPlatform)
+
 	if platform == service.PlatformComposite {
 		availableModels := h.compositeAvailableModels(c.Request.Context(), groupID, "", true)
 		if apiKey != nil && apiKey.Group != nil && apiKey.Group.ModelAllowlistEnabled() {
@@ -1182,14 +1191,14 @@ func (h *GatewayHandler) Models(c *gin.Context) {
 			if len(source) == 0 {
 				source = defaultModelIDsForPlatform(service.PlatformComposite)
 			}
-			writeAllowlistedModelsList(c, service.PlatformComposite, apiKey.Group.ModelAllowlist.FilterForListing(source))
+			writeAllowlistedModelsList(c, service.PlatformComposite, apiKey.Group.ModelAllowlist.FilterForListing(source), capabilities)
 			return
 		}
 		if len(availableModels) > 0 {
-			writeModelsList(c, service.PlatformComposite, availableModels)
+			writeModelsList(c, service.PlatformComposite, availableModels, capabilities)
 			return
 		}
-		writeModelsList(c, service.PlatformComposite, defaultModelIDsForPlatform(service.PlatformComposite))
+		writeModelsList(c, service.PlatformComposite, defaultModelIDsForPlatform(service.PlatformComposite), capabilities)
 		return
 	}
 
@@ -1197,12 +1206,12 @@ func (h *GatewayHandler) Models(c *gin.Context) {
 	availableModels := h.gatewayService.GetAvailableModels(c.Request.Context(), groupID, platform)
 	if apiKey != nil && apiKey.Group != nil && apiKey.Group.ModelAllowlistEnabled() {
 		source := modelListingSource(platform, availableModels, defaultModelIDsForPlatform(platform))
-		writeAllowlistedModelsList(c, platform, apiKey.Group.ModelAllowlist.FilterForListing(source))
+		writeAllowlistedModelsList(c, platform, apiKey.Group.ModelAllowlist.FilterForListing(source), capabilities)
 		return
 	}
 
 	if len(availableModels) > 0 || (platform == service.PlatformOpenAI && availableModels != nil) {
-		writeModelsList(c, platform, availableModels)
+		writeModelsList(c, platform, availableModels, capabilities)
 		return
 	}
 
@@ -1221,7 +1230,7 @@ func (h *GatewayHandler) Models(c *gin.Context) {
 		return
 	}
 	if platform == service.PlatformTypeSafe {
-		writeModelsList(c, platform, []string{typesafe.JevLatestModel})
+		writeModelsList(c, platform, []string{typesafe.JevLatestModel}, capabilities)
 		return
 	}
 
@@ -1348,33 +1357,82 @@ func (h *GatewayHandler) compositeAvailableModels(ctx context.Context, groupID *
 	return models
 }
 
-func writeModelsList(c *gin.Context, platform string, modelIDs []string) {
+// modelCapabilityFields is the public capability projection appended to a
+// catalogue entry. Unknown values stay absent (omitempty) so clients can tell
+// "not advertised" apart from "text only".
+type modelCapabilityFields struct {
+	InputModalities []string             `json:"input_modalities,omitempty"`
+	Modalities      *modelModalitiesView `json:"modalities,omitempty"`
+	ContextWindow   int64                `json:"context_window,omitempty"`
+	MaxOutputTokens int64                `json:"max_output_tokens,omitempty"`
+	Reasoning       *bool                `json:"reasoning,omitempty"`
+}
+
+type modelModalitiesView struct {
+	Input  []string `json:"input"`
+	Output []string `json:"output"`
+}
+
+type enrichedClaudeModel struct {
+	claude.Model
+	modelCapabilityFields
+}
+
+type enrichedOpenAIModel struct {
+	openai.Model
+	modelCapabilityFields
+}
+
+func capabilityFieldsFor(capabilities map[string]service.ModelCapabilityView, modelID string) modelCapabilityFields {
+	capability, ok := capabilities[modelID]
+	if !ok {
+		return modelCapabilityFields{}
+	}
+	fields := modelCapabilityFields{
+		ContextWindow:   capability.ContextWindow,
+		MaxOutputTokens: capability.MaxOutputTokens,
+		Reasoning:       capability.Reasoning,
+	}
+	if len(capability.InputModalities) > 0 {
+		fields.InputModalities = capability.InputModalities
+		fields.Modalities = &modelModalitiesView{
+			Input:  capability.InputModalities,
+			Output: []string{"text"},
+		}
+	}
+	return fields
+}
+
+func writeModelsList(c *gin.Context, platform string, modelIDs []string, capabilities map[string]service.ModelCapabilityView) {
 	if platform == service.PlatformOpenAI {
-		writeOpenAIModelsList(c, modelIDs)
+		writeOpenAIModelsList(c, modelIDs, capabilities)
 		return
 	}
 	if platform == service.PlatformGrok {
 		writeGrokModelsList(c, modelIDs)
 		return
 	}
-	models := make([]claude.Model, 0, len(modelIDs))
+	models := make([]enrichedClaudeModel, 0, len(modelIDs))
 	for _, modelID := range modelIDs {
-		models = append(models, claude.Model{
-			ID:          modelID,
-			Type:        "model",
-			DisplayName: modelID,
-			CreatedAt:   "2024-01-01T00:00:00Z",
+		models = append(models, enrichedClaudeModel{
+			Model: claude.Model{
+				ID:          modelID,
+				Type:        "model",
+				DisplayName: modelID,
+				CreatedAt:   "2024-01-01T00:00:00Z",
+			},
+			modelCapabilityFields: capabilityFieldsFor(capabilities, modelID),
 		})
 	}
 	writeModelsListResponse(c, models)
 }
 
-func writeAllowlistedModelsList(c *gin.Context, platform string, modelIDs []string) {
+func writeAllowlistedModelsList(c *gin.Context, platform string, modelIDs []string, capabilities map[string]service.ModelCapabilityView) {
 	if platform == service.PlatformOpenAI {
-		writeOpenAIModelsList(c, modelIDs)
+		writeOpenAIModelsList(c, modelIDs, capabilities)
 		return
 	}
-	writeModelsList(c, platform, modelIDs)
+	writeModelsList(c, platform, modelIDs, capabilities)
 }
 
 type grokReasoningEffortOption struct {
@@ -1437,25 +1495,28 @@ func grokModelSupportsConfigurableReasoning(modelID string) bool {
 	}
 }
 
-func writeOpenAIModelsList(c *gin.Context, modelIDs []string) {
+func writeOpenAIModelsList(c *gin.Context, modelIDs []string, capabilities map[string]service.ModelCapabilityView) {
 	defaultsByID := make(map[string]openai.Model, len(openai.DefaultModels))
 	for _, model := range openai.DefaultModels {
 		defaultsByID[model.ID] = model
 	}
 
-	models := make([]openai.Model, 0, len(modelIDs))
+	models := make([]enrichedOpenAIModel, 0, len(modelIDs))
 	for _, modelID := range modelIDs {
-		if model, ok := defaultsByID[modelID]; ok {
-			models = append(models, model)
-			continue
+		base, ok := defaultsByID[modelID]
+		if !ok {
+			base = openai.Model{
+				ID:          modelID,
+				Object:      "model",
+				Created:     1704067200,
+				OwnedBy:     "openai",
+				Type:        "model",
+				DisplayName: modelID,
+			}
 		}
-		models = append(models, openai.Model{
-			ID:          modelID,
-			Object:      "model",
-			Created:     1704067200,
-			OwnedBy:     "openai",
-			Type:        "model",
-			DisplayName: modelID,
+		models = append(models, enrichedOpenAIModel{
+			Model:                 base,
+			modelCapabilityFields: capabilityFieldsFor(capabilities, modelID),
 		})
 	}
 	writeModelsListResponse(c, models)
