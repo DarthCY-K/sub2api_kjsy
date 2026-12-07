@@ -1076,6 +1076,40 @@ func TestMatchModelsDevProviderOllamaCloud(t *testing.T) {
 	require.False(t, ok, "custom hosts must not inherit the official ollama-cloud provider by name")
 }
 
+// Scenario: MiniMax 账号（国内站/ coding 订阅 base https://api.minimaxi.com/v1）
+// 的模型元数据能匹配 models.dev 的 minimax provider。models.dev 的 api 字段是
+// https://api.minimax.io/anthropic/v1，与账号 base 不同 host/path，所以必须靠
+// known-host 归一；反代 host 不继承。
+func TestMatchModelsDevProviderMiniMaxKnownHosts(t *testing.T) {
+	t.Parallel()
+
+	registry := map[string]modelsDevProvider{
+		"minimax": {
+			ID:   "minimax",
+			Name: "MiniMax",
+			API:  "https://api.minimax.io/anthropic/v1",
+			Models: map[string]modelsDevModel{
+				"MiniMax-M4": {ID: "MiniMax-M4", Name: "MiniMax-M4"},
+			},
+		},
+	}
+
+	for _, baseURL := range []string{
+		"https://api.minimaxi.com/v1",
+		"https://api.minimaxi.com/anthropic",
+		"https://api.minimax.io/v1",
+		"https://api.minimax.com/v1",
+	} {
+		provider, ok := matchModelsDevProvider(registry, baseURL)
+		require.True(t, ok, baseURL)
+		require.Equal(t, "minimax", provider.ID, baseURL)
+		require.Contains(t, provider.Models, "MiniMax-M4", baseURL)
+	}
+
+	_, ok := matchModelsDevProvider(registry, "https://relay.example.com/v1")
+	require.False(t, ok, "custom hosts must not inherit the official minimax provider by name")
+}
+
 // Scenario: 官方 OpenAI ID-only /models + 无 api 字段的 models.dev openai 条目仍能补齐并落库。
 func TestSyncUpstreamModelCatalogEnrichesOfficialOpenAIHostWithoutRegistryAPIField(t *testing.T) {
 	upstream := &httpUpstreamRecorder{responses: []*http.Response{

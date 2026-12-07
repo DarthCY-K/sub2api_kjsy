@@ -749,6 +749,11 @@ func matchModelsDevProviderByKnownHost(registry map[string]modelsDevProvider, ac
 		// base 走上方 API-URL 匹配即可命中；本 case 兜底 registry 形态漂移
 		// （api 字段缺失/变更）或非常规路径形式，避免官方 host 静默丢元数据。
 		providerID = "ollama-cloud"
+	case "api.minimax.io", "api.minimaxi.com", "api.minimax.com":
+		// models.dev 的 minimax provider api 字段是 https://api.minimax.io/anthropic/v1，
+		// 而国内站与 coding 订阅账号用 api.minimaxi.com（OpenAI 兼容 /v1）。
+		// 按 host 归一，避免 MiniMax 账号同步模型时拿不到 context/模态元数据。
+		providerID = "minimax"
 	default:
 		return modelsDevProvider{}, false
 	}
