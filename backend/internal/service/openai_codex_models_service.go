@@ -576,6 +576,9 @@ func newConfiguredCodexModelDescriptor(modelID string) configuredCodexModelDescr
 	case "gpt-6.2-astra":
 		metadata = openai.CodexGPT62AstraMetadata
 	}
+	if openai.GPT63AstraModelID(modelID) != "" {
+		metadata = openai.CodexGPT63AstraMetadata
+	}
 	if len(metadata) > 0 {
 		if err := json.Unmarshal(metadata, &descriptor); err != nil {
 			panic(err)
@@ -691,7 +694,7 @@ func configuredCodexGPTReasoningLevels(modelID string) []configuredCodexReasonin
 			Description: "Maximum reasoning depth for complex tasks",
 		})
 	}
-	if openai.GPT62ModelID(modelID) != "" || isOpenAIGPT6AstraModel(modelID) || openai.IsGPT61SolModelSpelling(modelID) || normalized == "gpt-5.6-sol" || normalized == "gpt-5.6-terra" {
+	if openai.GPT62ModelID(modelID) != "" || openai.GPT63AstraModelID(modelID) != "" || isOpenAIGPT6AstraModel(modelID) || openai.IsGPT61SolModelSpelling(modelID) || normalized == "gpt-5.6-sol" || normalized == "gpt-5.6-terra" {
 		levels = append(levels, configuredCodexReasoningLevel{
 			Effort:      "ultra",
 			Description: "Maximum reasoning with automatic task delegation",
@@ -2213,8 +2216,9 @@ func CodexModelsManifestETag(body []byte) string {
 }
 
 var apiKeyCodexModelsWithoutResponsesLite = map[string]struct{}{
-	"gpt-6.2-sol":   {},
-	"gpt-6.2-astra": {},
+	"gpt-6.2-sol":    {},
+	"gpt-6.2-astra":  {},
+	"gpt-6.3-astra":  {},
 	"gpt-6.1-terra": {},
 	"gpt-6.1-sol":   {},
 	"gpt-6-astra":   {},

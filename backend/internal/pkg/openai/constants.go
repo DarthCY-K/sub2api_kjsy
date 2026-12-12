@@ -27,6 +27,7 @@ var DefaultModels = []Model{
 	{ID: "gpt-5.6-luna", Object: "model", Created: 1780876800, OwnedBy: "openai", Type: "model", DisplayName: "GPT-5.6 Luna"},
 	{ID: "gpt-6.2-sol", Object: "model", Created: 1794873600, OwnedBy: "openai", Type: "model", DisplayName: "GPT-6.2 Sol"},
 	{ID: "gpt-6.2-astra", Object: "model", Created: 1794873600, OwnedBy: "openai", Type: "model", DisplayName: "GPT-6.2 Astra"},
+	{ID: "gpt-6.3-astra", Object: "model", Created: 1796169600, OwnedBy: "openai", Type: "model", DisplayName: "GPT-6.3 Astra"},
 	{ID: "gpt-6.1-terra", Object: "model", Created: 1792972800, OwnedBy: "openai", Type: "model", DisplayName: "GPT-6.1 Terra"},
 	{ID: "gpt-6.1-sol", Object: "model", Created: 1790640000, OwnedBy: "openai", Type: "model", DisplayName: "GPT-6.1 Sol"},
 	{ID: "gpt-6-sol", Object: "model", Created: 1790035200, OwnedBy: "openai", Type: "model", DisplayName: "GPT-6 Sol"},
@@ -102,6 +103,12 @@ var CodexGPT62SolMetadata []byte
 
 //go:embed codex_gpt62_astra.json
 var CodexGPT62AstraMetadata []byte
+
+// CodexGPT63AstraMetadata is the official Codex descriptor for GPT-6.3 Astra
+// from openai/codex codex-rs/models-manager/models.json (fetched 2026-12-12).
+//
+//go:embed codex_gpt63_astra.json
+var CodexGPT63AstraMetadata []byte
 
 // CodexGPT61SolMetadata / CodexGPT61TerraMetadata are official descriptors from
 // openai/codex with instructions_template synced to rust-v0.172.0.
@@ -194,6 +201,8 @@ func CodexBaseInstructionsForModel(model string) string {
 		return codexInstructionsTemplate(CodexGPT62SolMetadata)
 	case GPT62ModelID(canonical) == "gpt-6.2-astra":
 		return codexInstructionsTemplate(CodexGPT62AstraMetadata)
+	case GPT63AstraModelID(canonical) != "":
+		return codexInstructionsTemplate(CodexGPT63AstraMetadata)
 	case IsGPT61SolModelSpelling(canonical):
 		return codexInstructionsTemplate(CodexGPT61SolMetadata)
 	case IsGPT61TerraModelSpelling(canonical):
@@ -270,6 +279,25 @@ func GPT62ModelID(model string) string {
 	return ""
 }
 
+// GPT63AstraModelID returns the published model ID for local effort and compact
+// spellings of GPT-6.3 Astra. 6.3 keeps its own pricing/time policy, so it is
+// intentionally not folded into GPT62ModelID.
+func GPT63AstraModelID(model string) string {
+	const base = "gpt-6.3-astra"
+	canonical := CanonicalizeOpenAIModelAliasSpelling(model)
+	if canonical == base {
+		return base
+	}
+	suffix, ok := strings.CutPrefix(canonical, base+"-")
+	if ok {
+		switch suffix {
+		case "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent", "openai-compact":
+			return base
+		}
+	}
+	return ""
+}
+
 // IsGPT61SolModelSpelling recognizes the published model and local effort/compact
 // spellings. Invalid effort suffixes remain identifiable for request validation.
 func IsGPT61SolModelSpelling(model string) bool {
@@ -311,7 +339,7 @@ func IsGPT61TerraModelSpelling(model string) bool {
 // RequiresResponsesForToolCalls reports models whose tool calls are only
 // available through the Responses API.
 func RequiresResponsesForToolCalls(model string) bool {
-	return GPT62ModelID(model) != "" || IsGPT61SolModelSpelling(model) || IsGPT61TerraModelSpelling(model)
+	return GPT62ModelID(model) != "" || GPT63AstraModelID(model) != "" || IsGPT61SolModelSpelling(model) || IsGPT61TerraModelSpelling(model)
 }
 
 // ValidateGPT61SolReasoningEffort rejects disabled reasoning instead of silently
@@ -338,6 +366,9 @@ func ValidateGPT61TerraReasoningEffort(model, effort string) error {
 // ValidateGPT61ReasoningEffort applies the published effort scale of each
 // GPT-6.1 and GPT-6.2 model.
 func ValidateGPT61ReasoningEffort(model, effort string) error {
+	if err := ValidateGPT63AstraReasoningEffort(model, effort); err != nil {
+		return err
+	}
 	if err := ValidateGPT62ReasoningEffort(model, effort); err != nil {
 		return err
 	}
@@ -354,6 +385,19 @@ func ValidateGPT62ReasoningEffort(model, effort string) error {
 		if base := GPT62ModelID(model); base != "" {
 			return fmt.Errorf("%s does not support reasoning effort %q; use low, medium, high, xhigh or max", base, effort)
 		}
+	}
+	return nil
+}
+
+// ValidateGPT63AstraReasoningEffort rejects disabled and minimal reasoning on
+// GPT-6.3 Astra. The Codex descriptor additionally advertises ultra/persistent.
+func ValidateGPT63AstraReasoningEffort(model, effort string) error {
+	if GPT63AstraModelID(model) == "" {
+		return nil
+	}
+	switch strings.ToLower(strings.TrimSpace(effort)) {
+	case "none", "minimal":
+		return fmt.Errorf("gpt-6.3-astra does not support reasoning effort %q; use low, medium, high, xhigh, max, ultra or persistent", effort)
 	}
 	return nil
 }
