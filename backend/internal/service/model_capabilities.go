@@ -108,7 +108,7 @@ func (s *GatewayService) GetModelCapabilities(ctx context.Context, groupID *int6
 				continue
 			}
 			for modelID := range snapshot.Models {
-				mergeModelCapability(caps, modelID, acc, modelID)
+				mergeModelCapability(caps, modelID, acc, modelID, s.billingService)
 			}
 			continue
 		}
@@ -121,7 +121,7 @@ func (s *GatewayService) GetModelCapabilities(ctx context.Context, groupID *int6
 			if target == "" {
 				target = publicID
 			}
-			mergeModelCapability(caps, publicID, acc, target)
+			mergeModelCapability(caps, publicID, acc, target, s.billingService)
 		}
 	}
 
@@ -134,7 +134,7 @@ func (s *GatewayService) GetModelCapabilities(ctx context.Context, groupID *int6
 	return caps
 }
 
-func mergeModelCapability(dst map[string]ModelCapabilityView, publicID string, acc *Account, upstreamID string) {
+func mergeModelCapability(dst map[string]ModelCapabilityView, publicID string, acc *Account, upstreamID string, billing *BillingService) {
 	md, ok := acc.GetUpstreamModelMetadata(upstreamID)
 	if !ok && upstreamID != publicID {
 		md, ok = acc.GetUpstreamModelMetadata(publicID)
@@ -152,6 +152,20 @@ func mergeModelCapability(dst map[string]ModelCapabilityView, publicID string, a
 	if current.MaxOutputTokens == 0 {
 		current.MaxOutputTokens = md.MaxOutputTokens
 	}
+	// OpenAI Codex manifest 的 context_window 是 Codex CLI 的工作窗口
+	// （272K/500K，随自动压缩策略变化），不是公开 API 的实际输入上限。
+	// 对 OpenAI 账号，以模型目录声明的 max_input_tokens / max_output_tokens
+	// 覆盖，避免客户端按过小的 Codex 窗口提前压缩上下文。
+	if acc.Platform == PlatformOpenAI && billing != nil {
+		if in, out := lookupOpenAIModelTokenLimits(billing, upstreamID, publicID); in > 0 || out > 0 {
+			if in > 0 {
+				current.ContextWindow = in
+			}
+			if out > 0 {
+				current.MaxOutputTokens = out
+			}
+		}
+	}
 	if current.Reasoning == nil && md.Reasoning != nil {
 		value := *md.Reasoning
 		current.Reasoning = &value
@@ -159,6 +173,17 @@ func mergeModelCapability(dst map[string]ModelCapabilityView, publicID string, a
 	if !current.empty() {
 		dst[publicID] = current
 	}
+}
+
+func lookupOpenAIModelTokenLimits(billing *BillingService, upstreamID, publicID string) (int64, int64) {
+	in, out := billing.GetModelTokenLimits(upstreamID)
+	if in > 0 || out > 0 {
+		return in, out
+	}
+	if publicID != upstreamID {
+		return billing.GetModelTokenLimits(publicID)
+	}
+	return 0, 0
 }
 
 func firstPositiveInt64(values ...int64) int64 {

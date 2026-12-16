@@ -1676,6 +1676,15 @@ func (s *BillingService) CacheStoragePricePerTokenHour(model string) float64 {
 	return builtinGeminiCacheStoragePrice(model)
 }
 
+// GetModelTokenLimits 返回模型目录声明的 API 输入/输出上限（max_input_tokens /
+// max_output_tokens）；目录缺失时返回 0, 0。
+func (s *BillingService) GetModelTokenLimits(model string) (int64, int64) {
+	if s == nil || s.pricingService == nil {
+		return 0, 0
+	}
+	return s.pricingService.GetModelTokenLimits(model)
+}
+
 // getModelPricingAt 保留带计费时点的内部调用接口。DeepSeek 默认低谷价
 // 仅由模型决定，峰谷倍率由统一计费入口按请求时点处理。
 //

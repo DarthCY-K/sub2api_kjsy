@@ -273,6 +273,8 @@ type LiteLLMModelPricing struct {
 	LongContextInputTokenThreshold      int     `json:"long_context_input_token_threshold,omitempty"`
 	LongContextInputCostMultiplier      float64 `json:"long_context_input_cost_multiplier,omitempty"`
 	LongContextOutputCostMultiplier     float64 `json:"long_context_output_cost_multiplier,omitempty"`
+	MaxInputTokens                      int64   `json:"max_input_tokens,omitempty"`
+	MaxOutputTokens                     int64   `json:"max_output_tokens,omitempty"`
 	SupportsServiceTier                 bool    `json:"supports_service_tier"`
 	LiteLLMProvider                     string  `json:"litellm_provider"`
 	Mode                                string  `json:"mode"`
@@ -311,6 +313,8 @@ type LiteLLMRawEntry struct {
 	LongContextInputTokenThreshold      *int     `json:"long_context_input_token_threshold"`
 	LongContextInputCostMultiplier      *float64 `json:"long_context_input_cost_multiplier"`
 	LongContextOutputCostMultiplier     *float64 `json:"long_context_output_cost_multiplier"`
+	MaxInputTokens                      *int64   `json:"max_input_tokens"`
+	MaxOutputTokens                     *int64   `json:"max_output_tokens"`
 	SupportsServiceTier                 bool     `json:"supports_service_tier"`
 	LiteLLMProvider                     string   `json:"litellm_provider"`
 	Mode                                string   `json:"mode"`
@@ -789,6 +793,12 @@ func (s *PricingService) parsePricingData(body []byte) (map[string]*LiteLLMModel
 		}
 		if entry.LongContextOutputCostMultiplier != nil {
 			pricing.LongContextOutputCostMultiplier = *entry.LongContextOutputCostMultiplier
+		}
+		if entry.MaxInputTokens != nil && *entry.MaxInputTokens > 0 {
+			pricing.MaxInputTokens = *entry.MaxInputTokens
+		}
+		if entry.MaxOutputTokens != nil && *entry.MaxOutputTokens > 0 {
+			pricing.MaxOutputTokens = *entry.MaxOutputTokens
 		}
 		if entry.OutputCostPerImage != nil {
 			pricing.OutputCostPerImage = *entry.OutputCostPerImage
@@ -1320,6 +1330,20 @@ func (s *PricingService) GetModelPricing(modelName string) *LiteLLMModelPricing 
 	}
 
 	return nil
+}
+
+// GetModelTokenLimits 返回模型目录声明的 API 输入/输出上限（max_input_tokens /
+// max_output_tokens）。上游 Codex manifest 的 context_window 是 Codex CLI 的
+// 工作窗口，并非公开 API 的实际上下文；能力投影需要以目录里的 API 口径为准。
+func (s *PricingService) GetModelTokenLimits(modelName string) (int64, int64) {
+	if s == nil {
+		return 0, 0
+	}
+	pricing := s.GetModelPricing(modelName)
+	if pricing == nil {
+		return 0, 0
+	}
+	return pricing.MaxInputTokens, pricing.MaxOutputTokens
 }
 
 // lookupIdentifiedModelPricingLocked 只做"确定性识别"的三步查找：精确键、已知拼写

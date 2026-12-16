@@ -107,3 +107,39 @@ func TestGetModelCapabilitiesPrefersPlatformMatch(t *testing.T) {
 	require.Equal(t, []string{"text", "image"}, caps["shared-model"].InputModalities)
 	require.Equal(t, int64(1000000), caps["shared-model"].ContextWindow)
 }
+
+func TestGetModelCapabilitiesOpenAIUsesAPIContextLimits(t *testing.T) {
+	reasoning := true
+	openaiAccount := newCapabilityTestAccount(
+		14,
+		PlatformOpenAI,
+		map[string]string{"gpt-6.3-astra": "gpt-6.3-astra"},
+		map[string]UpstreamModelMetadata{
+			// Codex manifest declares the Codex CLI working window, not the API limit.
+			"gpt-6.3-astra": {ID: "gpt-6.3-astra", InputModalities: []string{"text", "image", "audio"}, ContextWindow: 272000, MaxContextWindow: 872000, Reasoning: &reasoning},
+		},
+	)
+	pricing := &PricingService{}
+	data, err := pricing.parsePricingData([]byte(`{"gpt-6.3-astra":{"litellm_provider":"openai","mode":"chat","input_cost_per_token":0.000008,"output_cost_per_token":0.00004,"max_input_tokens":922000,"max_output_tokens":128000}}`))
+	require.NoError(t, err)
+	pricing.pricingData = data
+	billing := &BillingService{pricingService: pricing}
+
+	repo := &modelsListAccountRepoStub{byGroup: map[int64][]Account{3: {openaiAccount}}}
+	svc := &GatewayService{
+		accountRepo:        repo,
+		billingService:     billing,
+		modelsListCache:    gocache.New(time.Minute, time.Minute),
+		modelsListCacheTTL: time.Minute,
+	}
+
+	groupID := int64(3)
+	caps := svc.GetModelCapabilities(context.Background(), &groupID, PlatformOpenAI)
+	require.Contains(t, caps, "gpt-6.3-astra")
+	got := caps["gpt-6.3-astra"]
+	require.Equal(t, []string{"text", "image", "audio"}, got.InputModalities)
+	require.Equal(t, int64(922000), got.ContextWindow, "API catalog max_input_tokens must override the Codex manifest window")
+	require.Equal(t, int64(128000), got.MaxOutputTokens)
+	require.NotNil(t, got.Reasoning)
+	require.True(t, *got.Reasoning)
+}
